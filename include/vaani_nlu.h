@@ -61,7 +61,11 @@ extern "C" bool vaani_init_default();
  * @return const char* JSON string in a thread-local buffer. Copy it if you need
  *         to retain it. On any failure (null input, failed initialization,
  *         missing labels, session error) returns the parseable payload
- *         {"intent":"error","slots":{}}; the runtime never invents an answer.
+ *         {"intent":"error","slots":{}}. An utterance outside the trained
+ *         command families (set_reminder, send_message, play_media,
+ *         check_weather, set_alarm) returns {"intent":"unknown","slots":{}}
+ *         instead of a forced, wrong answer — see the out-of-domain gates in
+ *         src/runtime.cpp.
  *
  * @note The returned pointer is valid until the next call to vaani_parse() on
  *       the same thread. vaani_free_result() is a no-op kept for ABI

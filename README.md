@@ -164,7 +164,9 @@ float vaani_get_estimated_latency_ms(void);
   the next call on the same thread; copy it if you need to retain it.
 - Failure contract: null input, a failed initialization, or a session/label
   error return the parseable JSON `{"intent":"error","slots":{}}` — never
-  nullptr, and never a plausible-looking fabricated answer.
+  nullptr, and never a plausible-looking fabricated answer. Utterances
+  outside the five command families return
+  `{"intent":"unknown","slots":{}}` (see "Status and limitations").
 
 ## Training
 
@@ -181,14 +183,16 @@ Training takes about a minute on CPU, generating `data/train_nlu.jsonl`,
 
 
 
-<!-- benchmark-results-start -->
-Measured by `bench/run_benchmark.py` on 2026-11-27 (x86_64). Slot EM compares the slot key set and values after whitespace strip + case fold.
 
-| Dataset | Pass | Samples | Intent Acc. % | Slot EM % | Token Fertility | p50 (ms) | p95 (ms) | Avg (ms) | Peak RSS (MB) |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| eval_set | full_cpp_pipeline | 100 | 88.0 | 57.0 | 1.50 | 1.1 | 1.4 | 1.2 | 54 |
-| hinglish_top_test | full_cpp_pipeline | 2838 | 92.3 | 14.4 | 1.00 | 0.6 | 1.2 | 0.8 | 55 |
+<!-- benchmark-results-start -->
+Measured by `bench/run_benchmark.py` on 2026-11-28 (x86_64). Slot EM compares the slot key set and values after whitespace strip + case fold. Unknown % = utterances the out-of-domain gate declined to answer (counted as an intent miss).
+
+| Dataset | Pass | Samples | Intent Acc. % | Unknown % | Slot EM % | Token Fertility | p50 (ms) | p95 (ms) | Avg (ms) | Peak RSS (MB) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| eval_set | full_cpp_pipeline | 100 | 82.0 | 14.0 | 52.0 | 1.53 | 0.8 | 0.9 | 0.8 | 53 |
+| hinglish_top_test | full_cpp_pipeline | 2838 | 83.1 | 11.6 | 14.6 | 1.00 | 0.6 | 0.8 | 0.6 | 54 |
 <!-- benchmark-results-end -->
+
 
 
 Run it with:
@@ -211,6 +215,17 @@ the harness process. The LLM passes need `llama-cpp-python` and a GGUF file.
   accuracy is good (see the measured table); slot *values* on the human test
   set are still weak (slot exact-match is in the low teens), so slot output
   should be treated as a hint, not ground truth.
+- **Closed vocabulary**: the 5 intents above are the whole vocabulary.
+  `vaani_parse()` never force-fits an unrecognized utterance: three
+  out-of-domain gates (a command-keyword lexicon covering Hinglish and
+  English, prefix/one-edit tolerant to ASR noise; a top1−top2 logit margin
+  below 1.5; a softmax peak below 0.5) return
+  `{"intent":"unknown","slots":{}}` instead. Measured cost: 14% of
+  ASR-noised and 12% of human test samples are declined (many of those are
+  otherwise 50% likely to be wrong anyway); 76% of a 17-phrase
+  out-of-domain probe set is declined. The same gates run in the browser
+  demo (`docs/app.js`) — the two implementations are checked for
+  parity by the e2e suite.
 - Android: `sdk/android/` contains the JNI bridge and Kotlin wrapper, but
   model loading from Android assets is not implemented yet, and the NDK
   build needs an arm64 ONNX Runtime (`-DVAANI_ONNXRUNTIME_ROOT=...`). Add

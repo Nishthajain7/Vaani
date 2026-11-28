@@ -214,11 +214,16 @@ def normalize_slots(slots: Dict[str, str]) -> Dict[str, str]:
 def score(predictions: List[Dict[str, Any]], records: List[Dict[str, Any]],
           latencies: List[float], rss_mb: float) -> Dict[str, float]:
     intent_hits = 0
+    unknown_count = 0
     slot_exact_hits = 0
     value_token_counts: List[int] = []
 
     for parsed, gold in zip(predictions, records):
-        if parsed.get("intent") == gold["intent"]:
+        intent = parsed.get("intent")
+        if intent == "unknown":
+            # Out-of-domain gate: the runtime declined instead of guessing.
+            unknown_count += 1
+        elif intent == gold["intent"]:
             intent_hits += 1
         if normalize_slots(parsed.get("slots", {})) == normalize_slots(gold["slots"]):
             slot_exact_hits += 1
@@ -228,6 +233,7 @@ def score(predictions: List[Dict[str, Any]], records: List[Dict[str, Any]],
     n = len(predictions)
     return {
         "intent_accuracy_pct": 100.0 * intent_hits / n,
+        "unknown_pct": 100.0 * unknown_count / n,
         "slot_exact_match_pct": 100.0 * slot_exact_hits / n,
         "token_fertility": (statistics.mean(value_token_counts)
                             if value_token_counts else 0.0),
@@ -241,6 +247,7 @@ def score(predictions: List[Dict[str, Any]], records: List[Dict[str, Any]],
 
 def summarize(label: str, metrics: Dict[str, float]) -> str:
     return (f"  {label:22s}: IA={metrics['intent_accuracy_pct']:5.1f}%  "
+            f"Unknown={metrics['unknown_pct']:5.1f}%  "
             f"SEM={metrics['slot_exact_match_pct']:5.1f}%  "
             f"fertility={metrics['token_fertility']:.2f}  "
             f"p50={metrics['p50_ms']:7.1f}ms  "
@@ -270,15 +277,18 @@ def write_readme(rows: List[Tuple[str, str, Dict[str, float]]]) -> None:
 
     block = [f"\n{marker}", f"Measured by `bench/run_benchmark.py` on "
              f"{time.strftime('%Y-%m-%d')} (x86_64). Slot EM compares the "
-             "slot key set and values after whitespace strip + case fold.",
+             "slot key set and values after whitespace strip + case fold. "
+             "Unknown % = utterances the out-of-domain gate declined to "
+             "answer (counted as an intent miss).",
              "",
-             "| Dataset | Pass | Samples | Intent Acc. % | Slot EM % | "
+             "| Dataset | Pass | Samples | Intent Acc. % | Unknown % | Slot EM % | "
              "Token Fertility | p50 (ms) | p95 (ms) | Avg (ms) | Peak RSS (MB) |",
-             "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for dataset, label, metrics in rows:
         block.append(
             f"| {dataset} | {label} | {metrics['samples']} | "
-            f"{metrics['intent_accuracy_pct']:.1f} | {metrics['slot_exact_match_pct']:.1f} | "
+            f"{metrics['intent_accuracy_pct']:.1f} | {metrics['unknown_pct']:.1f} | "
+            f"{metrics['slot_exact_match_pct']:.1f} | "
             f"{metrics['token_fertility']:.2f} | {metrics['p50_ms']:.1f} | "
             f"{metrics['p95_ms']:.1f} | {metrics['avg_ms']:.1f} | {metrics['peak_rss_mb']:.0f} |"
         )

@@ -28,9 +28,12 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <unordered_set>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -378,6 +381,125 @@ std::string make_error_json() {
     return "{\"intent\":\"error\",\"slots\":{}}";
 }
 
+std::string make_unknown_json() {
+    return "{\"intent\":\"unknown\",\"slots\":{}}";
+}
+
+// ──────────────────────────────────────────────
+// Out-of-domain detection
+// ──────────────────────────────────────────────
+//
+// The model is a closed-set classifier over 5 command families, so an
+// utterance outside them would otherwise be force-fit into a confident
+// answer. Three calibrated gates reject that (see README "Status and
+// limitations" for the measured margins behind these numbers):
+//
+//   1. Logit margin: top1 - top2. In-domain p5 ≈ 3.1, median ≈ 21; many
+//      out-of-domain inputs sit below 3.
+//   2. Softmax peak: a soft floor; this tiny transformer is not calibrated
+//      (softmax ≈ 1 for nearly everything), so it only catches the weakest
+//      matches.
+//   3. Trigger lexicon: the text must mention at least one known command
+//      keyword (Hinglish + English), or the model is not even consulted.
+//
+// Gates 1 and 2 run on the intent logits; gate 3 runs on the normalized
+// text. Keep these lists in sync with docs/app.js, which applies the same
+// gates in the browser demo.
+constexpr float kMinLogitMargin = 1.5f;
+constexpr float kMinIntentProbability = 0.5f;
+
+const std::unordered_set<std::string>& command_triggers() {
+    static const std::unordered_set<std::string> triggers = {
+        // set_reminder
+        "remind", "reminder", "remember", "recall", "yaad",
+        // send_message
+        "message", "messages", "msg", "sandesh", "sms", "text", "whatsapp",
+        "bhejo", "call", "dial", "phone", "bolo", "bol", "inform",
+        // play_media
+        "play", "gaana", "gaane", "gana", "song", "songs", "music", "bajao",
+        "baja", "chalao", "chala", "listen", "sun", "suna",
+        // check_weather
+        "weather", "mausam", "mosam", "forecast", "barish", "rain",
+        "raining", "rainy", "dhoop", "dhup", "badal", "monsoon", "snow",
+        "snowing", "hurricane", "umbrella", "degrees", "degree",
+        "celsius", "fahrenheit", "uv",
+        "temperature", "garmi", "thand", "thandi", "hawa",
+        // set_alarm
+        "alarm", "jaga", "jagao", "wake", "uth", "utha", "uthna",
+    };
+    return triggers;
+}
+
+// True when a and b differ by at most one insert/delete/substitution.
+bool one_edit_apart(const std::string& a, const std::string& b) {
+    if (a.size() > b.size()) return one_edit_apart(b, a);
+    if (b.size() - a.size() > 1) return false;
+    bool used_edit = false;
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i] == b[j]) {
+            ++i;
+            ++j;
+            continue;
+        }
+        if (used_edit) return false;
+        used_edit = true;
+        if (a.size() == b.size()) {
+            ++i;  // substitution
+        }
+        ++j;  // deletion from b / insertion into a
+    }
+    return true;
+}
+
+bool text_mentions_command(std::string_view normalized) {
+    for (const std::string& word : split_words(normalized)) {
+        const std::string lowered = lower_ascii(word);
+        if (command_triggers().count(lowered) > 0) return true;
+        // ASR noise corrupts the very words this list is made of
+        // ("messagee", "messaga", "wakee", "Waka me at 7 PM"): accept a
+        // prefix match or a one-character difference, mirroring what the
+        // model's training data does to these same words.
+        if (lowered.size() >= 4) {
+            for (const std::string& trigger : command_triggers()) {
+                if (trigger.size() < 4) continue;
+                if (lowered.compare(0, trigger.size(), trigger) == 0) return true;
+                if (one_edit_apart(lowered, trigger)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Decide whether the intent logits describe a recognized command.
+bool is_out_of_domain(const std::vector<float>& logits, std::string_view normalized) {
+    // No known command keyword: outside the trained command families.
+    // (Margin cannot stand in for this check - the model is confidently
+    // wrong on out-of-domain input just as often as it is confidently
+    // right on keyword-less in-domain phrasing.)
+    if (!text_mentions_command(normalized)) return true;
+
+    if (logits.size() < 2) return true;
+    // Top-2 logits. Initialize below any real logit: seeding with logits[0]
+    // would make the margin 0 whenever the argmax IS logits[0].
+    float top1 = std::numeric_limits<float>::lowest();
+    float top2 = std::numeric_limits<float>::lowest();
+    for (const float value : logits) {
+        if (value > top1) {
+            top2 = top1;
+            top1 = value;
+        } else if (value > top2) {
+            top2 = value;
+        }
+    }
+    if (top1 - top2 < kMinLogitMargin) return true;
+
+    double sum = 0.0;
+    for (const float value : logits) sum += std::exp(static_cast<double>(value - top1));
+    return static_cast<float>(1.0 / sum) < kMinIntentProbability;
+}
+
 // Merge BIO tags into ordered {slot_key: value} pairs, mirroring
 // tags_to_slots() in scripts/vaani_tokenizer.py.
 std::vector<std::pair<std::string, std::string>> merge_bio_tags(
@@ -425,10 +547,11 @@ std::vector<std::pair<std::string, std::string>> merge_bio_tags(
 // ──────────────────────────────────────────────
 
 // Run the model on encoded text and assemble the result JSON.
-// On success json_output receives {"intent":...,"slots":{...}}; on any
-// failure the function returns false with a human-readable reason.
-bool run_inference(const EncodedText& encoded, std::string& json_output,
-                   std::string& error) {
+// On success json_output receives {"intent":...,"slots":{...}}, or the
+// unknown sentinel when the utterance is not a recognized command family.
+// On any failure the function returns false with a human-readable reason.
+bool run_inference(const EncodedText& encoded, std::string_view normalized,
+                   std::string& json_output, std::string& error) {
     OnnxBackend& b = backend();
     if (!b.ready) {
         error = "ONNX Runtime session is not initialized";
@@ -473,9 +596,15 @@ bool run_inference(const EncodedText& encoded, std::string& json_output,
         error = "model returned no intent logits";
         return false;
     }
+    const std::vector<float> intent_values(
+        intent_logits, intent_logits + intent_count);
+    if (is_out_of_domain(intent_values, normalized)) {
+        json_output = make_unknown_json();
+        return true;
+    }
     const std::int64_t intent_index =
-        std::max_element(intent_logits, intent_logits + intent_count) -
-        intent_logits;
+        std::max_element(intent_values.begin(), intent_values.end()) -
+        intent_values.begin();
     auto intent_entry = g_state.intent_labels.find(static_cast<int>(intent_index));
     if (intent_entry == g_state.intent_labels.end()) {
         error = "no intent label registered for model output index " +
@@ -668,7 +797,7 @@ extern "C" const char* vaani_parse(const char* raw_text) {
     static thread_local std::string json_buffer;
     json_buffer.clear();
     std::string error;
-    if (!run_inference(encoded, json_buffer, error)) {
+    if (!run_inference(encoded, normalized, json_buffer, error)) {
         std::cerr << "vaani_parse: " << error << '\n';
         json_buffer = make_error_json();
     }
