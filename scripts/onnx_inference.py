@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""ONNX inference backend used by libvaani_runtime.so.
+"""Reference ONNX inference implementation.
+
+The production path is in-process: ``libvaani_runtime.so`` links
+``libonnxruntime.so`` directly (see ``cmake/OnnxRuntime.cmake``). This script
+keeps the same pipeline in Python — same tokenizer, same span mapping, same
+BIO merge — and is used to verify that the C++ port behaves identically
+(``tests/test_e2e.py``) and as a debugging aid when a runtime result looks
+wrong.
 
 Invoked as::
 
     python3 scripts/onnx_inference.py <input_ids> <model.onnx> [normalized_text]
 
-``input_ids`` is a comma-separated list produced by the runtime tokenizer.
+``input_ids`` is a comma-separated list produced by the tokenizer.
 When ``normalized_text`` is supplied, BIO tags are merged back into slot values
 using the original (normalized) words; otherwise slot keys are emitted with the
 placeholder value ``"detected"``.
-
-This subprocess path exists because the ONNX Runtime C/C++ headers are not
-vendored in this repository. See README "Status and limitations".
 """
 
 from __future__ import annotations

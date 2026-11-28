@@ -23,9 +23,17 @@ jobs:
       - name: Install build & runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++
+          sudo apt-get install -y cmake g++ unzip
           python3 -m pip install --upgrade pip
           python3 -m pip install numpy onnxruntime
+
+      # cmake/OnnxRuntime.cmake fetches the ~180 MB ONNX Runtime NuGet package
+      # at configure time; cache the extracted header + native library.
+      - name: Cache ONNX Runtime (C++)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: onnxruntime-${{ runner.os }}-1.32.0-linux-x64-v1
 
       - name: Configure and build C++ runtime
         run: |

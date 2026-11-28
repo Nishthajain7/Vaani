@@ -43,9 +43,14 @@ int main(int argc, char* argv[]) {
     std::cout << "=== Vaani NLU CLI ===\n";
     std::cout << "Input: \"" << raw_text << "\"\n\n";
 
-    // Step 1: Get estimated latency
-    float latency = vaani_get_estimated_latency_ms();
-    std::cout << "Estimated latency: " << latency << " ms\n\n";
+    // Step 1: Explicit init (loads vocab/labels and creates the ONNX Runtime
+    // session) so the latency below reflects steady-state parse cost, not
+    // one-time setup.
+    if (!vaani_init_default()) {
+        std::cerr << "Error: vaani_init_default() failed; check that "
+                     "models/vaani_nlu.onnx and models/vocab.txt exist\n";
+        return 1;
+    }
 
     // Step 2: Parse the input
     const char* result = vaani_parse(raw_text.c_str());
@@ -57,7 +62,11 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Result: " << result << "\n\n";
 
-    // Step 3: Free the result (no-op in our design, but kept for ABI compliance)
+    // Step 3: Report the latency the runtime actually measured
+    std::cout << "Latency (avg of recent parses): "
+              << vaani_get_estimated_latency_ms() << " ms\n\n";
+
+    // Step 4: Free the result (no-op in our design, but kept for ABI compliance)
     vaani_free_result(result);
 
     return 0;
