@@ -96,11 +96,14 @@ if(NOT VAANI_ONNXRUNTIME_ROOT)
 
     # The nupkg is only needed at configure time; keep the extracted files.
     file(REMOVE "${_ORT_NUPKG}")
-
-    set(VAANI_ONNXRUNTIME_ROOT "${_ORT_INSTALL_DIR}" CACHE PATH
-        "ONNX Runtime install root (auto-fetched into the build tree)"
-        FORCE)
   endif()
+
+  # Must run on every auto-fetch configure, not just after a download: CI
+  # restores build/_deps from cache, and cache hits skip the download block
+  # above — while CMake cache variables never come from the file system.
+  set(VAANI_ONNXRUNTIME_ROOT "${_ORT_INSTALL_DIR}" CACHE PATH
+      "ONNX Runtime install root (auto-fetched into the build tree)"
+      FORCE)
 endif()
 
 set(_ORT_INCLUDE_DIR "${VAANI_ONNXRUNTIME_ROOT}/include")
