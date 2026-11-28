@@ -21,7 +21,10 @@ function pieces(w){
     if(!f)return['[UNK]'];out.push(f);s=e}
   return out}
 function tokenize(norm){
-  const words=norm.match(/\w+/g)||[],toks=[{t:'[CLS]',w:-1}];
+  // Mirrors the C++/Python tokenizer: words are runs of [A-Za-z0-9:.] with
+  // leading/trailing ':' and '.' trimmed (\w alone would split "6:30").
+  const words=(norm.match(/[A-Za-z0-9:.]+/g)||[]).map(w=>w.replace(/^[.:]+|[.:]+$/g,'')).filter(Boolean),
+    toks=[{t:'[CLS]',w:-1}];
   words.forEach((w,i)=>pieces(w.toLowerCase()).forEach((p,j)=>toks.push({t:j&&p!='[UNK]'?'##'+p:p,w:i,f:!j})));
   toks.splice(MAXLEN-1);toks.push({t:'[SEP]',w:-1});return{words,toks}}
 /* Stage 3 fallback: deterministic rule-based simulator */

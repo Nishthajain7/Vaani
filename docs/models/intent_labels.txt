@@ -1,0 +1,5 @@
+set_reminder
+send_message
+play_media
+check_weather
+set_alarm
