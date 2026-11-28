@@ -2,8 +2,8 @@
 
 Hinglish voice-command understanding: a compact C++20 runtime that maps noisy,
 code-switched Hindi/English utterances to an intent and typed slot values,
-plus Android JNI bindings, a reproducible training pipeline, and a three-way
-benchmark harness.
+plus a voice-first browser demo, Android JNI bindings, a reproducible training
+pipeline, and a three-way benchmark harness.
 
 ## Architecture
 
@@ -117,6 +117,28 @@ Result: {"intent":"set_reminder","slots":{"time":"8 AM"}}
 
 Latency (avg of recent parses): 0.9 ms
 ```
+
+## Voice demo (browser)
+
+The repo ships a zero-install, **voice-first** browser demo at `docs/`
+(`docs/index.html`). It runs the real `models/vaani_nlu.onnx` in-page via
+ONNX Runtime Web (WASM), accepts speech through the Web Speech API, and
+shows every pipeline stage — normalizer → tokens → logits → intent/slots:
+
+```bash
+python3 -m http.server 8000          # from the repo root
+# open http://localhost:8000/docs/  (Chrome or Edge for the mic)
+```
+
+Press the mic and say things like *"kal subah 8 baje alarm laga do"*,
+*"set a reminder at 8 AM"*, or *"मम्मी को call करो"* — or just type. Use
+the `hi-IN` / `en-IN` selector to match how you speak. Demo-day notes:
+
+- Speech recognition needs Chrome or Edge and a localhost/https origin
+  (the CLI stays text-only; the browser page is the voice surface).
+- If the ONNX Runtime CDN or your network is unavailable, the page falls
+  back to a built-in rule-based simulator and says so — it degrades, it
+  does not blank out.
 
 ## C ABI
 
