@@ -120,14 +120,22 @@ This produces:
 
 ### 1. C++ Core Changes
 
-- Follow the existing code style (C++20, no external dependencies beyond standard library and Python3)
+- Follow the existing code style (C++20; the only external dependency is the
+  standard library plus ONNX Runtime C++)
 - Add `extern "C"` wrappers for C ABI functions in `include/vaani_nlu.h`
 - Thread-local state is used (`thread_local RuntimeState g_state`); document if your change affects threading
-- ONNX Runtime C++ headers are **not** vendored; inference goes through `scripts/onnx_inference.py` — keep this Python subprocess path for now
+- Inference runs in-process through `libonnxruntime.so`, fetched at configure
+  time by `cmake/OnnxRuntime.cmake`. Do not reintroduce the retired Python
+  subprocess path (`scripts/onnx_inference.py` is now only the reference
+  implementation used by the parity test).
+- `vaani_parse()` must never fabricate an answer: failures return
+  `{"intent":"error","slots":{}}` (see the header's failure contract).
 
 ### 2. Python Script Changes
 
-- `scripts/onnx_inference.py` is the ONNX inference backend
+- `scripts/onnx_inference.py` is the reference ONNX inference implementation
+  (the runtime links ONNX Runtime C++ directly; the e2e parity test compares
+  both)
 - `scripts/vaani_tokenizer.py` contains the WordPiece tokenizer shared with the C++ runtime
 - `scripts/generate_and_train.py` generates synthetic training data
 
