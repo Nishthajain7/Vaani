@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vaani NLU: Hinglish voice commands in 353K parameters</title>
+<meta name="description" content="Compact C++20 and ONNX runtime that turns noisy Hinglish voice commands into an intent and typed slots.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css"></head>
+<body>
+<header class="hero"><canvas id="wave" aria-hidden="true"></canvas><div class="wrap">
+<h1>Vaani <span lang="hi">वाणी</span></h1>
+<p class="sub">353K-parameter C++20 &amp; ONNX runtime for noisy Hinglish voice commands</p>
+<nav><a class="btn pri" href="https://github.com/Nishthajain7/Vaani">GitHub repo</a>
+<a class="btn" href="https://github.com/Nishthajain7/Vaani/discussions">GitHub Discussions</a>
+<a class="btn" href="https://github.com/Nishthajain7/Vaani#c-abi">C ABI docs</a></nav>
+</div></header>
+<main class="wrap">
+<section id="play"><h2>Pipeline X-Ray</h2>
+<p class="sub">Type or say a command and watch it pass through all four stages.</p>
+<div class="in"><input id="q" aria-label="Command" value="kal subah 8 baje alarm laga do" autocomplete="off">
+<button id="go" class="btn pri">Run</button>
+<select id="lang" aria-label="Mic language"><option value="hi-IN">hi-IN</option><option value="en-IN">en-IN</option></select>
+<button id="mic" class="btn">Speak</button><label class="chk"><input type="checkbox" id="noise"> Add noise</label></div>
+<div id="presets"></div><p id="mode" class="note" role="status"></p><p class="note">Enter runs. Ctrl or Cmd + K cycles presets. Add noise injects typos, stretched vowels and Devanagari.</p>
+<div class="stage"><h3>1. Normalizer</h3><div id="s1"></div></div>
+<div class="stage"><h3>2. WordPiece tokens</h3><div id="s2"></div></div>
+<div class="stage"><h3>3. ONNX transformer</h3><div id="s3"></div></div>
+<div class="stage"><h3>4. Intent and slots</h3><div id="s4"></div><a id="report" class="btn" target="_blank" rel="noopener">Report edge case in Discussions</a></div>
+<div class="panel" id="race"><h3>Latency &amp; token race</h3>
+<div class="row race"><span>Vaani</span><div class="track"><div id="rv" class="fill us"></div></div><span class="v" id="rvt">-</span></div>
+<div class="row race"><span>Qwen2.5-0.5B</span><div class="track"><div id="rq" class="fill"></div></div><span class="v" id="rqt">-</span></div>
+<p class="note" id="rn">Run a command to start the race.</p></div>
+</section><div id="tip" role="tooltip" hidden></div>
+<section id="arch"><h2>Architecture and C ABI</h2><p class="sub">Select a stage to see what it does and how to call it.</p>
+<div class="arch"><svg id="flow" viewBox="0 0 280 406" role="group" aria-label="Pipeline graph"></svg><div id="node" class="panel"></div></div></section>
+<section id="bench"><h2>Benchmark: Vaani vs a small LLM</h2>
+<div id="metrics" class="in"></div><div id="bars"></div>
+<p class="note">100 samples from <code>data/eval_set.jsonl</code>; treat as indicative. All numbers measured by <code>bench/run_benchmark.py</code>. The Qwen passes prompt for a JSON object and parse the first balanced <code>{...}</code> block; <code>full_cpp_pipeline</code> is in-process ONNX Runtime (no subprocess), so its latency is real per-call time. RSS covers the whole harness process, including the loaded GGUF model.</p></section>
+<section id="hub"><h2>Contribute</h2><div id="cards" class="cards"></div>
+<h3>Build it</h3><pre><code id="build">cmake -S . -B build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build -j</code></pre>
+<button class="btn" data-copy="#build">Copy</button></section>
+</main>
+<footer class="wrap note">MIT licensed. <a href="https://github.com/Nishthajain7/Vaani">Source on GitHub</a></footer>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/ort.min.js"></script>
+<script>window.ort||document.write('<script src="vendor/ort.min.js"><\/script>');</script>
+<script src="app.js"></script>
+</body></html>
