@@ -1,0 +1,53 @@
+name: Vaani NLU CI
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install build & runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ unzip
+          python3 -m pip install --upgrade pip
+          python3 -m pip install numpy onnxruntime
+
+      # cmake/OnnxRuntime.cmake fetches the ~180 MB ONNX Runtime NuGet package
+      # at configure time; cache the extracted header + native library.
+      - name: Cache ONNX Runtime (C++)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: onnxruntime-${{ runner.os }}-1.32.0-linux-x64-v1
+
+      - name: Configure and build C++ runtime
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+
+      - name: Smoke test CLI binary
+        run: |
+          LD_LIBRARY_PATH=build ./build/vaani_cli "subah 8 baje ka alarm laga do"
+
+      - name: Run CTest suite
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Run Python E2E test suite
+        run: |
+          LD_LIBRARY_PATH=build python3 tests/test_e2e.py
