@@ -42,6 +42,24 @@ function simulate(words){
   if(it==3){const p=w.indexOf('play'),o=w.findIndex((x,i)=>i>p&&/^(on|par|pe)$/.test(x)),e=w.findIndex((x,i)=>i>p&&/^(songs?|gaane|gaana|on|par|pe)$/.test(x));
     const end=e>-1?e-1:w.length-1;if(end>p)run(p+1,end,'song');if(o>-1&&w[o+1])run(o+1,o+1,'app')}
   return{probs:sm(s),tags:tg}}
+/* Out-of-domain gates: mirror of the C++ runtime's src/runtime.cpp gates
+   (keep in sync). Reject an utterance that (a) mentions no known command
+   keyword, (b) has a top1-top2 logit margin below 1.5, or (c) a softmax
+   peak below 0.5. */
+const OOD_TRIGGERS=new Set('remind reminder remember recall yaad message messages msg sandesh sms text whatsapp bhejo call dial phone bolo bol inform play gaana gaane gana song songs music bajao baja chalao chala listen sun suna weather mausam mosam forecast barish rain raining rainy dhoop dhup badal monsoon snow snowing hurricane umbrella degrees degree celsius fahrenheit uv temperature garmi thand thandi hawa alarm jaga jagao wake uth utha uthna'.split(' '));
+function oneEditApart(a,b){if(a.length>b.length)return oneEditApart(b,a);if(b.length-a.length>1)return false;
+  let used=false,i=0,j=0;
+  while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(used)return false;used=true;if(a.length===b.length)i++;j++}
+  return true}
+function mentionsCommand(words){for(const w of words){const lw=w.toLowerCase();
+  if(OOD_TRIGGERS.has(lw))return true;
+  if(lw.length>=4)for(const t of OOD_TRIGGERS){if(t.length>=4&&(lw.startsWith(t)||oneEditApart(lw,t)))return true}}
+  return false}
+function outOfDomain(logits,words){
+  if(!mentionsCommand(words))return true;
+  const s=[...logits].sort((x,y)=>y-x);if(s[0]-s[1]<1.5)return true;
+  const mx=s[0];let sum=0;for(const v of logits)sum+=Math.exp(v-mx);return 1/sum<0.5}
+
 async function infer(words,toks){
   const feeds={};
   sess.inputNames.forEach(n=>{const d=new BigInt64Array(MAXLEN);
@@ -49,7 +67,7 @@ async function infer(words,toks){
     feeds[n]=new ort.Tensor('int64',d,[1,MAXLEN])});
   const o=await sess.run(feeds),il=o.intent_logits.data,sl=o.slot_logits.data,T=TAGS.length,tags=words.map(()=>'O');
   const tk=toks.map((k,i)=>{const p=sm([...sl.slice(i*T,i*T+T)]),b=p.indexOf(Math.max(...p));if(k.f)tags[k.w]=TAGS[b];return{tag:TAGS[b],conf:p[b]}});
-  return{probs:sm([...il]),tags,tk}}
+  return{probs:sm([...il]),il:[...il],tags,tk}}
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let LAST={},raf=0,pi=0;
 const DEV={alarm:'अलार्म',call:'कॉल',set:'सेट'};
@@ -76,14 +94,18 @@ async function run(){
   const top=r.probs.indexOf(Math.max(...r.probs)),slots={};let cur=null;
   r.tags.forEach((g,i)=>{if(g=='O'){cur=null;return}const[p,ty]=g.split('-');
     if(p=='B'||cur!=ty)slots[ty]=(slots[ty]?slots[ty]+' | ':'')+words[i];else slots[ty]+=' '+words[i];cur=ty});
-  const out={intent:INT[top],slots},fert=words.length?((toks.length-2)/words.length).toFixed(2):'0';
+  // Out-of-domain gate (mirror of the C++ runtime): known keyword, confident
+// margin and confident peak, or the answer is "unknown" with no slots.
+const ood=r.il?outOfDomain(r.il,words):!mentionsCommand(words);
+const out=ood?{intent:'unknown',slots:{}}:{intent:INT[top],slots},fert=words.length?((toks.length-2)/words.length).toFixed(2):'0';
+if(ood)r.tags=r.tags.map(()=>'O');
   let seg='',i=0;while(i<words.length){const g=r.tags[i];if(g=='O'){seg+=esc(words[i++])+' ';continue}
     const ty=g.slice(2),a=[words[i++]];while(i<words.length&&r.tags[i]=='I-'+ty)a.push(words[i++]);
     seg+=`<mark class="e">${esc(a.join(' '))}<small>${ty}</small></mark> `}
   $('#s1').innerHTML=`<div class="mono">in&nbsp; ${esc(orig)}${raw!=orig?`<br>noisy ${esc(raw)}`:''}<br>out ${esc(norm)}</div>`;
   $('#s2').innerHTML=toks.map((k,i)=>`<button class="chip${k.w>=0&&r.tk[i].tag!='O'?' tag':''}" data-i="${i}">${esc(k.t)}</button>`).join('')+`<p class="note">${toks.length} tokens (with [CLS], [SEP]). Token fertility: <b>${fert}</b> pieces per word. Hover or tap a token to inspect it.</p>`;
   $('#s3').innerHTML=`<span class="badge">${ms.toFixed(1)} ms ${src}</span>`+INT.map((n,i)=>`<div class="row"><span class="mono">${esc(n)}</span><div class="track"><div class="fill${i==top?' top':''}" style="width:${(r.probs[i]*100).toFixed(1)}%"></div></div><span class="v">${(r.probs[i]*100).toFixed(0)}%</span></div>`).join('');
-  $('#s4').innerHTML=`<p class="ents">${seg}</p><pre class="json"><code id="jsonout">${hl(JSON.stringify(out,null,2))}</code></pre><button class="btn" data-copy="#jsonout">Copy JSON</button> `;
+  $('#s4').innerHTML=(ood?'<p class="note">Not one of the 5 supported command families — the runtime reports "unknown" instead of guessing.</p>':'')+`<p class="ents">${seg}</p><pre class="json"><code id="jsonout">${hl(JSON.stringify(out,null,2))}</code></pre><button class="btn" data-copy="#jsonout">Copy JSON</button> `;
   const body=`Input: ${raw}\nNormalized: ${norm}\nTokens: ${toks.map(k=>k.t).join(' ')}\nPredicted: ${JSON.stringify(out)}\nSource: ${src}\n\nWhat I expected:`;
   $('#report').href=`${REPO}/discussions/new?category=ideas&title=${encodeURIComponent('Edge case: '+orig)}&body=${encodeURIComponent(body)}`;
   const st=[...document.querySelectorAll('.stage')];
@@ -114,9 +136,9 @@ function showNode(i){document.querySelectorAll('#flow .gn').forEach((g,k)=>g.cla
   $('#node').innerHTML=`<h3>${esc(n[0])}</h3><p>${esc(n[1])}</p><p class="mono note">${esc(MEM[i])}</p>`+(n[2]?`<pre><code>${esc(n[2])}</code></pre><button class="btn" data-copy="#node pre">Copy</button>`:'')}
 $('#flow').onclick=e=>{const g=e.target.closest('[data-n]');if(g)showNode(+g.dataset.n)};
 $('#flow').onkeydown=e=>{const g=e.target.closest('[data-n]');if(g&&(e.key=='Enter'||e.key==' ')){e.preventDefault();showNode(+g.dataset.n)}};showNode(0);
-/* Benchmark (measured by bench/run_benchmark.py on data/eval_set.jsonl, 100 ASR-noised samples, 2026-11-27) */
+/* Benchmark (measured by bench/run_benchmark.py on data/eval_set.jsonl, 100 ASR-noised samples, 2026-11-28) */
 const SYS=['raw → Qwen2.5-0.5B','normalized → Qwen2.5-0.5B','Vaani C++ pipeline'];
-const BM={'Intent accuracy':[[32.0,32.0,88.0],1,'%'],'Slot exact match':[[1.0,1.0,57.0],1,'%'],'Token fertility':[[1.54,1.63,1.50],0,''],'Latency p50':[[1041.5,981.2,1.1],0,' ms'],'Latency p95':[[1672.4,1413.3,1.4],0,' ms']};
+const BM={'Intent accuracy':[[32.0,32.0,82.0],1,'%'],'Unknown rate':[[0,0,14.0],1,'%'],'Slot exact match':[[1.0,1.0,52.0],1,'%'],'Token fertility':[[1.54,1.63,1.53],0,''],'Latency p50':[[1041.5,981.2,0.8],0,' ms'],'Latency p95':[[1672.4,1413.3,0.9],0,' ms']};
 Object.keys(BM).forEach((k,i)=>$('#metrics').insertAdjacentHTML('beforeend',`<button class="btn" data-m="${k}">${k}</button>`));
 function showBench(k){const[v,hi,u]=BM[k],mx=Math.max(...v);
   document.querySelectorAll('#metrics .btn').forEach(b=>b.classList.toggle('on',b.dataset.m==k));

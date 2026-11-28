@@ -55,6 +55,20 @@ MIN_SLOT_KEY_MATCH = 15 / 20       # 75%
 MIN_DISTINCT_INTENTS = 4           # guards against constant output
 MAX_AVG_LATENCY_MS = 100.0         # subprocess backend measured ~264 ms
 
+# Utterances outside the 5 trained command families: the out-of-domain gates
+# (command keyword + logit margin + softmax floor, see src/runtime.cpp) must
+# decline these instead of force-fitting a confident wrong answer.
+OUT_OF_DOMAIN_TEXTS = [
+    "turn on the lights",
+    "hello kaise ho",
+    "good morning",
+    "what is the capital of france",
+    "i am hungry",
+    "book a cab to the airport",
+    "open the camera",
+    "what is the time",
+]
+
 RUNTIME_LIB_DIR_CANDIDATES = ("build", ".")  # for libnormalizer.so lookup
 
 
@@ -326,6 +340,16 @@ class TestE2E(unittest.TestCase):
         self.lib.vaani_free_result(raw)
         self.assertEqual(parsed["intent"], TEST_CASES[0]["intent"])
 
+    def test_08b_out_of_domain_rejected(self):
+        """Utterances outside the 5 command families must be declined, not
+        force-fit into a confident answer."""
+        for text in OUT_OF_DOMAIN_TEXTS:
+            raw = self.lib.vaani_parse(text.encode("utf-8"))
+            parsed = json.loads(raw.decode("utf-8").strip())
+            self.lib.vaani_free_result(raw)
+            self.assertEqual(parsed, {"intent": "unknown", "slots": {}},
+                             f"out-of-domain input {text!r} was not declined")
+
     def test_09_parity_with_python_reference(self):
         """The C++ runtime and scripts/onnx_inference.py must agree on JSON
         for the same normalized text: same tokenizer, same span mapping,
@@ -395,6 +419,11 @@ class TestE2E(unittest.TestCase):
             raw = self.lib.vaani_parse(text.encode("utf-8"))
             actual = json.loads(raw.decode("utf-8").strip())
             self.lib.vaani_free_result(raw)
+            if actual["intent"] == "unknown":
+                # The out-of-domain gates (src/runtime.cpp) decline utterances
+                # the keyword lexicon does not cover; the reference script has
+                # no gates, so there is nothing to compare against.
+                continue
 
             self.assertEqual(actual["intent"], expected["intent"],
                              f"parity mismatch for {text!r}\n"
