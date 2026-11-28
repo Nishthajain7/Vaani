@@ -136,9 +136,10 @@ the `hi-IN` / `en-IN` selector to match how you speak. Demo-day notes:
 
 - Speech recognition needs Chrome or Edge and a localhost/https origin
   (the CLI stays text-only; the browser page is the voice surface).
-- If the ONNX Runtime CDN or your network is unavailable, the page falls
-  back to a built-in rule-based simulator and says so — it degrades, it
-  does not blank out.
+- ONNX Runtime Web is vendored in `docs/vendor/` with a CDN fallback, so
+  the demo runs fully offline once the page is served — no wifi needed at
+  the venue. If even that fails, it degrades to a built-in rule-based
+  simulator and says so in the UI.
 
 ## C ABI
 
