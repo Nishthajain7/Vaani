@@ -97,10 +97,13 @@ if(NOT VAANI_ONNXRUNTIME_ROOT)
     # The nupkg is only needed at configure time; keep the extracted files.
     file(REMOVE "${_ORT_NUPKG}")
 
-    set(VAANI_ONNXRUNTIME_ROOT "${_ORT_INSTALL_DIR}" CACHE PATH
-        "ONNX Runtime install root (auto-fetched into the build tree)"
-        FORCE)
   endif()
+
+  # Set the root on every configure, including cache hits where the package
+  # already exists and the download/extraction block above is skipped.
+  set(VAANI_ONNXRUNTIME_ROOT "${_ORT_INSTALL_DIR}" CACHE PATH
+      "ONNX Runtime install root (auto-fetched into the build tree)"
+      FORCE)
 endif()
 
 set(_ORT_INCLUDE_DIR "${VAANI_ONNXRUNTIME_ROOT}/include")

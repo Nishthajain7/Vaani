@@ -2,7 +2,7 @@
  * VaaniNLU.kt - Kotlin wrapper for Android NLU functionality
  *
  * Provides a clean API:
- *   - VaaniNLU.initialize(modelPath: String): Unit
+ *   - VaaniNLU.initialize(context: Context, assetDirectory: String): Boolean
  *   - VaaniNLU.parse(text: String): JSONObject
  *
  * The native library libvaani_runtime.so is loaded via System.loadLibrary.
@@ -14,13 +14,11 @@
 package com.vaani.nlu
 
 import android.content.Context
-import android.util.JsonReader
-import android.util.JsonToken
+import android.content.res.AssetManager
 import android.util.Log
 import org.json.JSONObject
 import org.json.JSONException
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.File
 
 /**
  * Companion object holding native library references and initialization state.
@@ -36,36 +34,49 @@ object VaaniNLU {
     private var initialized = false
 
     /**
-     * Initialize the NLU engine with the path to the ONNX model.
-     * <p>
-     * This must be called before using [parse].
-     * Typically called from an Application subclass on app startup.
-     *
-     * @param modelPath Path to the ONNX model file
-     *                  (e.g., "models/vaani_nlu.onnx")
-     * @throws RuntimeException if the native library cannot be loaded or initialization fails
+     * Copies the model and metadata from app assets into private storage and
+     * initializes the NLU engine. Store all four files in [assetDirectory].
      */
-    fun initialize(modelPath: String) {
-        if (initialized) return
+    @Synchronized
+    fun initialize(context: Context, assetDirectory: String = ""): Boolean {
+        if (initialized) return true
 
         try {
-            // Load the native shared library
-            // Uses the default library search path
             System.loadLibrary(LIBRARY_NAME)
-
-            // Call native initialization via JNI
-            // The JNIOnLoad in jni_bridge.cpp will be invoked automatically
-            // when the library is loaded.
-
-            // Store the model path in native state if needed
-            // (Currently the runtime uses an embedded vocabulary; modelPath is reserved for future use)
-            // We pass the application context via the main activity later.
-
-            initialized = true
-            Log.d("VaaniNLU", "VaaniNLU initialized with modelPath: $modelPath")
+            initialized = nativeInitializeFromAssets(
+                context.assets,
+                assetDirectory,
+                context.filesDir.absolutePath
+            )
+            if (!initialized) {
+                Log.e("VaaniNLU", "Model assets could not be copied or initialized")
+            }
+            return initialized
         } catch (e: UnsatisfiedLinkError) {
             Log.e("VaaniNLU", "Failed to load native library: ${e.message}")
             throw RuntimeException("VaaniNLU native library not found. Ensure lib${LIBRARY_NAME}.so is loaded.", e)
+        }
+    }
+
+    /**
+     * Initialize with model and metadata already present on disk.
+     *
+     * Android apps should prefer initialize(context, assetDirectory).
+     */
+    @Synchronized
+    fun initialize(modelPath: String): Boolean {
+        if (initialized) return true
+        try {
+            System.loadLibrary(LIBRARY_NAME)
+            val model = File(modelPath)
+            val base = model.parentFile?.absolutePath ?: "."
+            val vocab = "$base/vocab.txt"
+            val intent = "$base/intent_labels.json"
+            val slot = "$base/slot_labels.json"
+            initialized = nativeInitialize(model.absolutePath, vocab, intent, slot)
+            return initialized
+        } catch (e: UnsatisfiedLinkError) {
+            throw RuntimeException("VaaniNLU native library not found.", e)
         }
     }
 
@@ -75,7 +86,7 @@ object VaaniNLU {
      * The execution pipeline:
      *   1. Normalization via C++17 normalizer (Devanagari→ITRANS + phonetic collapse)
      *   2. WordPiece tokenization
-     *   3. ONNX Runtime inference through scripts/onnx_inference.py
+     *   3. In-process ONNX Runtime inference
      *   4. BIO-to-JSON slot assembly
      * <p>
      * @param text The Hinglish voice command text (UTF-8 string, may contain Romanized Hindi)
@@ -87,7 +98,7 @@ object VaaniNLU {
     fun parse(text: String): JSONObject {
         if (!initialized) {
             throw IllegalStateException("VaaniNLU must be initialized before calling parse(). " +
-                    "Call VaaniNLU.initialize(modelPath) first.")
+                    "Call VaaniNLU.initialize(context) first.")
         }
 
         // Call the native JNI parse function
@@ -119,6 +130,19 @@ object VaaniNLU {
      * This is a native method that must be declared in the JNI bridge.
      */
     private external fun nativeParse(text: String): JSONObject
+
+    private external fun nativeInitialize(
+        modelPath: String,
+        vocabPath: String,
+        intentLabelsPath: String,
+        slotLabelsPath: String
+    ): Boolean
+
+    private external fun nativeInitializeFromAssets(
+        assetManager: AssetManager,
+        assetDirectory: String,
+        storageDirectory: String
+    ): Boolean
 
     /**
      * Get the estimated latency of a single parse() call in milliseconds.

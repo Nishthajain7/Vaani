@@ -37,6 +37,12 @@ add_executable(vaani_cli "${PROJECT_SRC_DIR}/cli.cpp")
 target_include_directories(vaani_cli PRIVATE "${PROJECT_INCLUDE_DIR}" "${PROJECT_SRC_DIR}")
 target_link_libraries(vaani_cli PRIVATE vaani_runtime normalizer)
 
+if(ANDROID)
+    find_library(ANDROID_ASSET_MANAGER_LIBRARY android)
+    target_sources(vaani_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sdk/android/jni_bridge.cpp")
+    target_link_libraries(vaani_runtime PRIVATE ${ANDROID_ASSET_MANAGER_LIBRARY})
+endif()
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
