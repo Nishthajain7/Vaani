@@ -1,151 +1,163 @@
 /**
- * sdk/android/jni_bridge.cpp - Android JNI bridge for libvaani_runtime
- *
- * Provides JNI interfaces that allow Java/Kotlin code to call:
- *   - VaaniNLU.initialize(String modelPath)
- *   - VaaniNLU.parse(String text): JSONObject
- *
- * This file bridges the C ABI (vaani_parse, vaani_free_result, vaani_get_estimated_latency_ms)
- * with Java native interfaces.
- *
- * Build: Android NDK with CMakeLists.txt targeting arm64-v8a and x86_64
+ * JNI bridge for the Android VaaniNLU Kotlin wrapper.
  */
 
 #include <jni.h>
-#include <string>
-#include <cstring>
 
-// Forward declarations of the C ABI functions from libvaani_runtime
+#include <mutex>
+#include <string>
+#include <utility>
+
+#include <android/asset_manager_jni.h>
+
 extern "C" {
-    extern const char* vaani_parse(const char* raw_text);
-    extern void vaani_free_result(const char* json_str);
-    extern float vaani_get_estimated_latency_ms();
+const char* vaani_parse(const char* raw_text);
+void vaani_free_result(const char* json_str);
+float vaani_get_estimated_latency_ms();
+bool vaani_init(const char* model_path, const char* vocab_path,
+                const char* intent_labels_path, const char* slot_labels_path);
+bool vaani_init_from_assets(void* asset_manager,
+                            const char* asset_directory,
+                            const char* storage_directory);
 }
 
-/**
- * @brief JNI-onload: called when the shared library is loaded.
- * Stores the JNIEnv and JavaVM for later use.
- */
-static JavaVM* g_jvm = nullptr;
+namespace {
 
-/**
- * @brief Context object holding global references to Java objects.
- * Passed through JNI calls from Kotlin.
- */
-struct JniContext {
-    JavaVM* jvm;
-    jobject application_context; // Global reference
+struct RuntimePaths {
+    std::string model;
+    std::string vocab;
+    std::string intents;
+    std::string slots;
 };
 
-// Thread-local context pointer
-static thread_local JniContext* g_ctx = nullptr;
+std::mutex g_paths_mutex;
+RuntimePaths g_paths;
+thread_local bool g_runtime_initialized = false;
 
-// Set the JNI context from Java side
-extern "C" void Java_com_vaani_VaaniNLU_nativeSetContext(JNIEnv* env, jobject /*thiz*/, jobject context) {
-    // Store the JavaVM and ApplicationContext
-    g_ctx = new JniContext();
-    g_ctx->jvm = env->getJavaVM();
-    // We keep a global reference to the application context
-    if (g_ctx->application_context) {
-        env->DeleteGlobalRef(g_ctx->application_context);
+void remember_paths(RuntimePaths paths) {
+    {
+        std::lock_guard<std::mutex> lock(g_paths_mutex);
+        g_paths = std::move(paths);
     }
-    g_ctx->application_context = env->NewGlobalRef(context);
+    g_runtime_initialized = true;
 }
 
-/**
- * @brief Parse a Hinglish text string and return a JSON object.
- *
- * This is the main JNI function called from Kotlin.
- * It calls vaani_parse() and parses the returned JSON string into a jobject.
- *
- * @param env JNI environment pointer
- * @param thiz The VaaniNLU instance (unused in static approach)
- * @param text The Hinglish text to parse (UTF-16 Java string)
- * @return jobject JSONObject instance containing intent and slots
- */
-extern "C" jobject Java_com_vaani_VaaniNLU_nativeParse(JNIEnv* env, jobject /*thiz*/, jstring text) {
-    if (!text || !g_ctx) {
-        // Return empty JSONObject
-        jclass cls = env->FindClass("org/json/JSONObject");
-        if (!cls) return nullptr;
-        jmethodID init = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;)V");
-        if (!init) return nullptr;
-        jstring empty = env->NewStringUTF("{}");
-        if (!empty) return nullptr;
-        jobject obj = env->NewObject(cls, init, empty);
-        env->DeleteLocalRef(empty);
-        return obj;
+bool initialize_thread() {
+    if (g_runtime_initialized) return true;
+
+    RuntimePaths paths;
+    {
+        std::lock_guard<std::mutex> lock(g_paths_mutex);
+        paths = g_paths;
     }
+    if (paths.model.empty()) return false;
 
-    // Convert Java string to UTF-8 C string
-    const char* raw_text = env->GetStringUTFChars(text, nullptr);
-    if (!raw_text) {
-        return nullptr;
-    }
+    g_runtime_initialized = vaani_init(
+        paths.model.c_str(), paths.vocab.c_str(),
+        paths.intents.c_str(), paths.slots.c_str());
+    return g_runtime_initialized;
+}
 
-    // Call the C ABI function
-    const char* json_str = vaani_parse(raw_text);
-
-    // Release the UTF-8 string
-    env->ReleaseStringUTFChars(text, raw_text);
-
-    if (!json_str) {
-        // Return empty JSONObject
-        jclass cls = env->FindClass("org/json/JSONObject");
-        if (!cls) return nullptr;
-        jmethodID init = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;)V");
-        if (!init) return nullptr;
-        jstring empty = env->NewStringUTF("{}");
-        if (!empty) return nullptr;
-        jobject obj = env->NewObject(cls, init, empty);
-        env->DeleteLocalRef(empty);
-        return obj;
-    }
-
-    // Create a Java string from the JSON result
-    jstring jjson = env->NewStringUTF(json_str);
-
-    // Free the result buffer (no-op in our design, but kept for ABI compliance)
-    vaani_free_result(json_str);
-
-    // Parse the JSON string into a JSONObject
+jobject make_json(JNIEnv* env, const char* json) {
     jclass cls = env->FindClass("org/json/JSONObject");
     if (!cls) return nullptr;
-
-    jmethodID init = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;)V");
-    if (!init) {
-        env->DeleteLocalRef(jjson);
+    jmethodID constructor = env->GetMethodID(
+        cls, "<init>", "(Ljava/lang/String;)V");
+    if (!constructor) {
+        env->DeleteLocalRef(cls);
         return nullptr;
     }
-
-    jobject jobject_result = env->NewObject(cls, init, jjson);
-    env->DeleteLocalRef(jjson);
+    jstring value = env->NewStringUTF(json);
+    if (!value) {
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
+    jobject result = env->NewObject(cls, constructor, value);
+    env->DeleteLocalRef(value);
     env->DeleteLocalRef(cls);
-
-    return jobject_result;
+    return result;
 }
 
-/**
- * @brief Get the estimated latency in milliseconds.
- * Called from Kotlin to report performance metrics.
- */
-extern "C" jfloat Java_com_vaani_VaaniNLU_nativeGetEstimatedLatencyMs(JNIEnv* env, jobject /*thiz*/) {
-    if (g_ctx && g_ctx->jvm) {
-        return (jfloat)vaani_get_estimated_latency_ms();
-    }
-    return 12.0f; // default estimate
+bool read_string(JNIEnv* env, jstring input, std::string& output) {
+    if (!input) return false;
+    const char* chars = env->GetStringUTFChars(input, nullptr);
+    if (!chars) return false;
+    output.assign(chars);
+    env->ReleaseStringUTFChars(input, chars);
+    return true;
 }
 
-/**
- * @brief Native cleanup: called when the library is unloaded.
- * Frees the thread-local context.
- */
-extern "C" void Java_com_vaani_VaaniNLU_nativeCleanup(JNIEnv* env, jobject /*thiz*/) {
-    if (g_ctx) {
-        if (g_ctx->application_context) {
-            env->DeleteGlobalRef(g_ctx->application_context);
-        }
-        delete g_ctx;
-        g_ctx = nullptr;
+}  // namespace
+
+extern "C" jobject Java_com_vaani_nlu_VaaniNLU_nativeParse(
+    JNIEnv* env, jobject /*thiz*/, jstring text) {
+    if (!text || !initialize_thread()) {
+        return make_json(env, "{\"intent\":\"error\",\"slots\":{}}");
     }
+
+    const char* raw_text = env->GetStringUTFChars(text, nullptr);
+    if (!raw_text) {
+        return make_json(env, "{\"intent\":\"error\",\"slots\":{}}");
+    }
+
+    const char* json = vaani_parse(raw_text);
+    env->ReleaseStringUTFChars(text, raw_text);
+    if (!json) {
+        return make_json(env, "{\"intent\":\"error\",\"slots\":{}}");
+    }
+
+    jobject result = make_json(env, json);
+    vaani_free_result(json);
+    return result;
+}
+
+extern "C" jfloat Java_com_vaani_nlu_VaaniNLU_nativeGetEstimatedLatencyMs(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    return vaani_get_estimated_latency_ms();
+}
+
+extern "C" jboolean Java_com_vaani_nlu_VaaniNLU_nativeInitializeFromAssets(
+    JNIEnv* env, jobject /*thiz*/, jobject asset_manager,
+    jstring asset_directory, jstring storage_directory) {
+    if (!asset_manager) return JNI_FALSE;
+
+    std::string asset_dir;
+    std::string storage_dir;
+    if (!read_string(env, asset_directory, asset_dir) ||
+        !read_string(env, storage_directory, storage_dir)) {
+        return JNI_FALSE;
+    }
+
+    AAssetManager* manager = AAssetManager_fromJava(env, asset_manager);
+    if (!manager || !vaani_init_from_assets(
+            manager, asset_dir.c_str(), storage_dir.c_str())) {
+        return JNI_FALSE;
+    }
+
+    remember_paths({
+        storage_dir + "/vaani_nlu.onnx",
+        storage_dir + "/vocab.txt",
+        storage_dir + "/intent_labels.json",
+        storage_dir + "/slot_labels.json",
+    });
+    return JNI_TRUE;
+}
+
+extern "C" jboolean Java_com_vaani_nlu_VaaniNLU_nativeInitialize(
+    JNIEnv* env, jobject /*thiz*/,
+    jstring model_path, jstring vocab_path,
+    jstring intent_labels_path, jstring slot_labels_path) {
+    RuntimePaths paths;
+    if (!read_string(env, model_path, paths.model) ||
+        !read_string(env, vocab_path, paths.vocab) ||
+        !read_string(env, intent_labels_path, paths.intents) ||
+        !read_string(env, slot_labels_path, paths.slots)) {
+        return JNI_FALSE;
+    }
+    if (!vaani_init(paths.model.c_str(), paths.vocab.c_str(),
+                    paths.intents.c_str(), paths.slots.c_str())) {
+        return JNI_FALSE;
+    }
+    remember_paths(std::move(paths));
+    return JNI_TRUE;
 }

@@ -44,6 +44,10 @@
 #include <vector>
 #include <filesystem>
 
+#if defined(__ANDROID__)
+#include <android/asset_manager.h>
+#endif
+
 // Forward declaration for the C++17 normalizer
 extern "C" const char* normalize_text(const char* input);
 
@@ -742,6 +746,108 @@ extern "C" bool vaani_init(const char* model_path, const char* vocab_path,
                            const char* intent_labels_path,
                            const char* slot_labels_path) {
     return initialize(model_path, vocab_path, intent_labels_path, slot_labels_path);
+}
+
+extern "C" bool vaani_init_from_assets(void* asset_manager,
+                                       const char* asset_directory,
+                                       const char* storage_directory) {
+#if !defined(__ANDROID__)
+    (void)asset_manager;
+    (void)asset_directory;
+    (void)storage_directory;
+    std::cerr << "vaani_init_from_assets: assets API is available only on Android\n";
+    return false;
+#else
+    if (!asset_manager || !storage_directory || !*storage_directory) {
+        std::cerr << "vaani_init_from_assets: asset manager and storage directory are required\n";
+        return false;
+    }
+
+    static std::mutex copy_mutex;
+    std::lock_guard<std::mutex> lock(copy_mutex);
+
+    AAssetManager* manager =
+        static_cast<AAssetManager*>(asset_manager);
+    const std::array<const char*, 4> names = {
+        "vaani_nlu.onnx", "vocab.txt",
+        "intent_labels.json", "slot_labels.json"
+    };
+
+    const std::filesystem::path asset_dir =
+        asset_directory ? asset_directory : "";
+    if (asset_dir.is_absolute()) {
+        std::cerr << "vaani_init_from_assets: asset directory must be relative\n";
+        return false;
+    }
+    for (const auto& component : asset_dir) {
+        if (component == "..") {
+            std::cerr << "vaani_init_from_assets: asset directory cannot escape assets root\n";
+            return false;
+        }
+    }
+
+    std::error_code ec;
+    const std::filesystem::path storage_dir(storage_directory);
+    std::filesystem::create_directories(storage_dir, ec);
+    if (ec) {
+        std::cerr << "vaani_init_from_assets: cannot create storage directory: "
+                  << ec.message() << '\n';
+        return false;
+    }
+
+    std::array<std::filesystem::path, 4> copied;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const std::string asset_path =
+            (asset_dir / names[i]).generic_string();
+        AAsset* asset = AAssetManager_open(
+            manager, asset_path.c_str(), AASSET_MODE_STREAMING);
+        if (!asset) {
+            std::cerr << "vaani_init_from_assets: missing asset "
+                      << asset_path << '\n';
+            return false;
+        }
+
+        copied[i] = storage_dir / names[i];
+        const std::filesystem::path temporary = copied[i].string() + ".tmp";
+        std::filesystem::remove(temporary, ec);
+        ec.clear();
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        if (!output) {
+            AAsset_close(asset);
+            std::cerr << "vaani_init_from_assets: cannot write "
+                      << temporary << '\n';
+            return false;
+        }
+
+        char buffer[64 * 1024];
+        int bytes_read = 0;
+        while ((bytes_read = AAsset_read(asset, buffer, sizeof(buffer))) > 0) {
+            output.write(buffer, bytes_read);
+        }
+        AAsset_close(asset);
+        output.close();
+        if (bytes_read < 0 || !output) {
+            std::filesystem::remove(temporary, ec);
+            std::cerr << "vaani_init_from_assets: failed to copy "
+                      << asset_path << '\n';
+            return false;
+        }
+        std::filesystem::rename(temporary, copied[i], ec);
+        if (ec) {
+            std::filesystem::remove(temporary);
+            std::cerr << "vaani_init_from_assets: cannot finalize "
+                      << copied[i] << ": " << ec.message() << '\n';
+            return false;
+        }
+    }
+
+    const std::string model = copied[0].string();
+    const std::string vocab = copied[1].string();
+    const std::string intents = copied[2].string();
+    const std::string slots = copied[3].string();
+    return initialize(model.c_str(), vocab.c_str(),
+                      intents.c_str(), slots.c_str());
+#endif
 }
 
 // Legacy entry point with no arguments using default paths

@@ -1,5 +1,7 @@
 # Build output
 build/
+build-*/
+sdk/android/src/main/jniLibs/
 tmp/
 *.o
 *.a
@@ -37,4 +39,5 @@ data/hinglish_top_val.jsonl
 # Editors / OS
 .vscode/
 .idea/
+*.iml
 .DS_Store

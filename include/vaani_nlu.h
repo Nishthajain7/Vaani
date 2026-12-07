@@ -39,6 +39,23 @@ extern "C" bool vaani_init(const char* model_path, const char* vocab_path,
                            const char* intent_labels_path, const char* slot_labels_path);
 
 /**
+ * @brief Initialize by copying model assets into app-private storage.
+ *
+ * Android-only. asset_manager must be an AAssetManager pointer obtained
+ * through AAssetManager_fromJava(), and storage_directory must be a writable
+ * app-private directory such as Context.getFilesDir().getAbsolutePath().
+ * asset_directory may be empty to read the four files from assets root.
+ *
+ * Expected assets:
+ *   vaani_nlu.onnx, vocab.txt, intent_labels.json, slot_labels.json
+ *
+ * @return true if all assets were copied and the runtime initialized.
+ */
+extern "C" bool vaani_init_from_assets(void* asset_manager,
+                                       const char* asset_directory,
+                                       const char* storage_directory);
+
+/**
  * @brief Convenience wrapper: initialize with the default model paths
  *        (models/vaani_nlu.onnx, models/vocab.txt, models/intent_labels.json,
  *        models/slot_labels.json), resolved relative to the working directory.

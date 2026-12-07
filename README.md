@@ -1,5 +1,25 @@
 # Vaani NLU
 
+<div align="center">
+
+  <a href="https://github.com/Nishthajain7/Vaani/actions">
+    <img src="https://img.shields.io/github/actions/workflow/status/Nishthajain7/Vaani/ci.yml?branch=main&style=flat-square" alt="Build" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/Nishthajain7/Vaani?style=flat-square" alt="License" />
+  </a>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus" alt="C++17" />
+  <img src="https://img.shields.io/badge/Runtime-ONNX%20Quantized-005CED?style=flat-square" alt="ONNX Runtime" />
+ 
+
+  <br />
+
+  <img src="https://img.shields.io/badge/Hinglish--TOP-92.3%25-success?style=flat-square" alt="Hinglish-TOP Accuracy" />
+  <img src="https://img.shields.io/badge/p50%20Latency-22.2%20ms-brightgreen?style=flat-square" alt="p50 Latency" />
+  <img src="https://img.shields.io/badge/Peak%20RSS-19.7%20MB-blue?style=flat-square" alt="Peak RSS" />
+
+</div>
+
 Hinglish voice-command understanding: a compact C++20 runtime that maps noisy,
 code-switched Hindi/English utterances to an intent and typed slot values,
 plus a voice-first browser demo, Android JNI bindings, a reproducible training
@@ -226,10 +246,10 @@ the harness process. The LLM passes need `llama-cpp-python` and a GGUF file.
   out-of-domain probe set is declined. The same gates run in the browser
   demo (`docs/app.js`) — the two implementations are checked for
   parity by the e2e suite.
-- Android: `sdk/android/` contains the JNI bridge and Kotlin wrapper, but
-  model loading from Android assets is not implemented yet, and the NDK
-  build needs an arm64 ONNX Runtime (`-DVAANI_ONNXRUNTIME_ROOT=...`). Add
-  asset loading and an arm64 runtime before shipping an Android build.
+- Android: `sdk/android/` contains the JNI bridge and Kotlin wrapper. The
+  wrapper copies model assets into app-private storage before initializing;
+  the NDK build still needs an arm64 ONNX Runtime
+  (`-DVAANI_ONNXRUNTIME_ROOT=...`).
 - The e2e suite gates contract, accuracy floors, and 100 ms latency, and
   asserts parity against the Python reference implementation
   (`scripts/onnx_inference.py`) on `data/eval_set.jsonl`.
@@ -237,7 +257,8 @@ the harness process. The LLM passes need `llama-cpp-python` and a GGUF file.
 ## Android
 
 ```kotlin
-VaaniNLU.initialize("vaani_nlu.onnx")
+// Package the four files under app/src/main/assets/vaani/
+VaaniNLU.initialize(context, "vaani")
 val result = VaaniNLU.parse("set a reminder at 8 PM")
 val intent = result.getString("intent")
 val slots = result.getJSONObject("slots")
